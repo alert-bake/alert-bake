@@ -412,7 +412,7 @@
     let width = innerWidth, height = innerHeight;
     let pixelRatio = Math.min(devicePixelRatio || 1, 2);
     const balls = [];
-    const physics = { gravity: 1400, restitution: 0.28, airResistance: 0.999, wallFriction: 0.88, radius: 17 };
+    const physics = { gravity: 1400, restitution: 0.28, airResistance: 0.999, wallFriction: 0.88, friction: 0.22, radius: 17 };
     const FIXED_DT = 1 / 120;
     let accumulator = 0, lastTime = 0, running = false;
 
@@ -461,54 +461,142 @@
     }
     glorpenButton.addEventListener("click", spawnBall);
 
-    function solveContacts() {
-      for (let iteration = 0; iteration < 8; iteration++) {
-        for (let i = 0; i < balls.length; i++) {
-          const a = balls[i];
-          for (let j = i + 1; j < balls.length; j++) {
-            const b = balls[j];
-            const dx = b.x - a.x, dy = b.y - a.y;
-            const distanceSq = dx * dx + dy * dy;
-            const minimum = a.radius + b.radius;
-            if (distanceSq >= minimum * minimum) continue;
-            const distance = Math.sqrt(distanceSq) || 0.0001;
-            const nx = dx / distance, ny = dy / distance;
-            if (ny > 0.55) a.supported = true;
-            if (ny < -0.55) b.supported = true;
-            const overlap = minimum - distance;
-            const correction = Math.max(overlap - 0.02, 0) * 0.72;
-            a.x -= nx * correction * 0.5;
-            a.y -= ny * correction * 0.5;
-            b.x += nx * correction * 0.5;
-            b.y += ny * correction * 0.5;
+    // Uniform-grid broadphase. Each body occupies one cell; only adjacent cells
+    // can contain overlapping circles, avoiding an all-pairs scan.
+    const contactGrid = new Map();
+    const contactPairs = [];
+    const GRID_SIZE = physics.radius * 2;
 
-            const relative = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
-            if (relative < 0) {
-              const impulse = -(1 + physics.restitution) * relative * 0.5;
-              a.vx -= impulse * nx; a.vy -= impulse * ny;
-              b.vx += impulse * nx; b.vy += impulse * ny;
-              if (impulse > 2) {
-                a.sleeping = false; a.sleepTime = 0;
-                b.sleeping = false; b.sleepTime = 0;
+    function buildContactPairs() {
+      contactGrid.clear();
+      contactPairs.length = 0;
+
+      for (let i = 0; i < balls.length; i++) {
+        const ball = balls[i];
+        const cellX = Math.floor(ball.x / GRID_SIZE);
+        const cellY = Math.floor(ball.y / GRID_SIZE);
+        const key = cellX + "," + cellY;
+        let bucket = contactGrid.get(key);
+        if (!bucket) contactGrid.set(key, bucket = []);
+        bucket.push(i);
+      }
+
+      for (let i = 0; i < balls.length; i++) {
+        const a = balls[i];
+        const cellX = Math.floor(a.x / GRID_SIZE);
+        const cellY = Math.floor(a.y / GRID_SIZE);
+        for (let oy = -1; oy <= 1; oy++) {
+          for (let ox = -1; ox <= 1; ox++) {
+            const bucket = contactGrid.get((cellX + ox) + "," + (cellY + oy));
+            if (!bucket) continue;
+            for (const j of bucket) {
+              if (j <= i) continue;
+              const b = balls[j];
+              const dx = b.x - a.x;
+              const dy = b.y - a.y;
+              const minimum = a.radius + b.radius;
+              if (dx * dx + dy * dy < minimum * minimum) {
+                contactPairs.push([i, j]);
               }
             }
           }
         }
+      }
+    }
+
+    function solveContacts() {
+      buildContactPairs();
+
+      // Position correction is iterative; velocity impulses are deliberately not.
+      for (let iteration = 0; iteration < 4; iteration++) {
+        for (const pair of contactPairs) {
+          const a = balls[pair[0]], b = balls[pair[1]];
+          const dx = b.x - a.x, dy = b.y - a.y;
+          const minimum = a.radius + b.radius;
+          const distanceSq = dx * dx + dy * dy;
+          if (distanceSq >= minimum * minimum) continue;
+
+          const distance = Math.sqrt(distanceSq) || 0.0001;
+          const nx = dx / distance, ny = dy / distance;
+          if (ny > 0.55) a.supported = true;
+          if (ny < -0.55) b.supported = true;
+
+          const overlap = minimum - distance;
+          const correction = Math.max(overlap - 0.01, 0) * 0.82 * 0.5;
+          if (correction > 0.05) {
+            if (a.sleeping) { a.sleeping = false; a.sleepTime = 0; }
+            if (b.sleeping) { b.sleeping = false; b.sleepTime = 0; }
+          }
+          a.x -= nx * correction;
+          a.y -= ny * correction;
+          b.x += nx * correction;
+          b.y += ny * correction;
+        }
+
         for (const ball of balls) {
           const r = ball.radius;
-          if (ball.x < r) { ball.x = r; ball.vx = Math.max(0, ball.vx); }
-          if (ball.x > width - r) { ball.x = width - r; ball.vx = Math.min(0, ball.vx); }
-          if (ball.y < r) { ball.y = r; ball.vy = Math.max(0, ball.vy); }
+          if (ball.x < r) ball.x = r;
+          if (ball.x > width - r) ball.x = width - r;
+          if (ball.y < r) ball.y = r;
           if (ball.y > height - r) {
             ball.y = height - r;
             ball.supported = true;
-            if (ball.vy > 0) ball.vy = -ball.vy * physics.restitution;
-            ball.vx *= physics.wallFriction;
-            if (Math.abs(ball.vy) < 22) ball.vy = 0;
           }
         }
       }
+
+      // One normal + friction impulse per contact, preventing solver iteration
+      // count from injecting or removing extra kinetic energy.
+      for (const pair of contactPairs) {
+        const a = balls[pair[0]], b = balls[pair[1]];
+        const dx = b.x - a.x, dy = b.y - a.y;
+        const distance = Math.sqrt(dx * dx + dy * dy) || 0.0001;
+        const nx = dx / distance, ny = dy / distance;
+        const rvx = b.vx - a.vx, rvy = b.vy - a.vy;
+        const normalVelocity = rvx * nx + rvy * ny;
+        if (normalVelocity >= 0) continue;
+
+        const normalImpulse = -(1 + physics.restitution) * normalVelocity * 0.5;
+        const ix = normalImpulse * nx, iy = normalImpulse * ny;
+        a.vx -= ix; a.vy -= iy;
+        b.vx += ix; b.vy += iy;
+
+        const tangentX = rvx - normalVelocity * nx;
+        const tangentY = rvy - normalVelocity * ny;
+        const tangentLength = Math.hypot(tangentX, tangentY);
+        if (tangentLength > 0.0001) {
+          const tx = tangentX / tangentLength, ty = tangentY / tangentLength;
+          const frictionImpulse = Math.min(tangentLength * 0.5, normalImpulse * physics.friction);
+          const fx = frictionImpulse * tx, fy = frictionImpulse * ty;
+          a.vx += fx; a.vy += fy;
+          b.vx -= fx; b.vy -= fy;
+        }
+
+        if (normalImpulse > 3) {
+          a.sleeping = false; a.sleepTime = 0;
+          b.sleeping = false; b.sleepTime = 0;
+        }
+      }
+
+      // Resolve boundary velocity once, after positional correction.
+      for (const ball of balls) {
+        const r = ball.radius;
+        if (ball.x <= r && ball.vx < 0) {
+          ball.vx = -ball.vx * physics.restitution;
+          ball.vy *= physics.wallFriction;
+        } else if (ball.x >= width - r && ball.vx > 0) {
+          ball.vx = -ball.vx * physics.restitution;
+          ball.vy *= physics.wallFriction;
+        }
+        if (ball.y <= r && ball.vy < 0) {
+          ball.vy = -ball.vy * physics.restitution;
+        } else if (ball.y >= height - r && ball.vy > 0) {
+          ball.vy = ball.vy < 24 ? 0 : -ball.vy * physics.restitution;
+          ball.vx *= Math.pow(physics.wallFriction, FIXED_DT * 60);
+        }
+      }
     }
+
     function step(dt) {
       for (const ball of balls) ball.supported = false;
       for (const ball of balls) {
@@ -521,13 +609,16 @@
         ball.y += ball.vy * dt;
         ball.rotation += ball.vx * dt / ball.radius;
       }
+
       solveContacts();
+
       for (const ball of balls) {
-        if (ball.supported && Math.abs(ball.vy) < 7 && Math.abs(ball.vx) < 9) {
+        const nearRest = Math.abs(ball.vy) < 7 && Math.abs(ball.vx) < 9;
+        if (ball.supported && nearRest) {
           ball.vy = 0;
-          ball.vx *= 0.82;
+          ball.vx *= Math.pow(0.82, dt * 60);
           ball.sleepTime += dt;
-          if (ball.sleepTime > 0.45) {
+          if (ball.sleepTime > 0.5) {
             ball.sleeping = true;
             ball.vx = 0;
             ball.vy = 0;
