@@ -355,7 +355,7 @@
 
   <footer>
     <span>BUILT BY NITROUS</span>
-    <span>GLORPEN ENABLED</span>
+    <span id="glorpen-status" role="status" aria-live="polite">GLORPEN: DORMANT (0)</span>
   </footer>
 
   <script>
@@ -402,6 +402,13 @@
     const canvas = document.getElementById("glorpen-layer");
     const ctx = canvas.getContext("2d");
     const glorpenButton = document.getElementById("glorpen-button");
+    const glorpenStatus = document.getElementById("glorpen-status");
+    function updateGlorpenStatus() {
+      const count = balls.length;
+      const active = balls.some(ball => !ball.sleeping);
+      const state = count === 0 ? "DORMANT" : active ? "ACTIVE" : "SETTLED";
+      glorpenStatus.textContent = "GLORPEN: " + state + " (" + count + ")";
+    }
     let width = innerWidth, height = innerHeight;
     let pixelRatio = Math.min(devicePixelRatio || 1, 2);
     const balls = [];
@@ -449,6 +456,7 @@
         sleepTime: 0,
         supported: false
       });
+      updateGlorpenStatus();
       wakeLoop();
     }
     glorpenButton.addEventListener("click", spawnBall);
@@ -528,6 +536,7 @@
           ball.sleepTime = 0;
         }
       }
+      updateGlorpenStatus();
     }
     function drawBall(ball) {
       ctx.save();
