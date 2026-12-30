@@ -366,7 +366,7 @@
         if (!response.ok) throw new Error("Stats unavailable");
         const stats = await response.json();
         document.getElementById("follower-count").textContent =
-          Number(stats.followers ?? 0).toLocaleString();
+          stats.followers == null ? "…" : Number(stats.followers).toLocaleString();
         for (const [name, repo] of Object.entries(stats.repositories ?? {})) {
           const target = document.querySelector('[data-repo-stars="' + name + '"]');
           if (target) target.textContent = Number(repo.stars ?? 0).toLocaleString();
@@ -446,7 +446,8 @@
         rotation: Math.random() * Math.PI,
         color: "#a4ed78",
         sleeping: false,
-        sleepTime: 0
+        sleepTime: 0,
+        supported: false
       });
       wakeLoop();
     }
@@ -464,6 +465,8 @@
             if (distanceSq >= minimum * minimum) continue;
             const distance = Math.sqrt(distanceSq) || 0.0001;
             const nx = dx / distance, ny = dy / distance;
+            if (ny > 0.55) a.supported = true;
+            if (ny < -0.55) b.supported = true;
             const overlap = minimum - distance;
             const correction = Math.max(overlap - 0.02, 0) * 0.72;
             a.x -= nx * correction * 0.5;
@@ -490,6 +493,7 @@
           if (ball.y < r) { ball.y = r; ball.vy = Math.max(0, ball.vy); }
           if (ball.y > height - r) {
             ball.y = height - r;
+            ball.supported = true;
             if (ball.vy > 0) ball.vy = -ball.vy * physics.restitution;
             ball.vx *= physics.wallFriction;
             if (Math.abs(ball.vy) < 22) ball.vy = 0;
@@ -498,6 +502,7 @@
       }
     }
     function step(dt) {
+      for (const ball of balls) ball.supported = false;
       for (const ball of balls) {
         if (ball.sleeping) continue;
         ball.vy += physics.gravity * dt;
@@ -510,7 +515,7 @@
       }
       solveContacts();
       for (const ball of balls) {
-        if (ball.y >= height - ball.radius - 0.1 && Math.abs(ball.vy) < 7 && Math.abs(ball.vx) < 9) {
+        if (ball.supported && Math.abs(ball.vy) < 7 && Math.abs(ball.vx) < 9) {
           ball.vy = 0;
           ball.vx *= 0.82;
           ball.sleepTime += dt;
