@@ -505,10 +505,9 @@
     }
 
     function solveContacts() {
-      buildContactPairs();
-
       // Position correction is iterative; velocity impulses are deliberately not.
       for (let iteration = 0; iteration < 4; iteration++) {
+        buildContactPairs();
         for (const pair of contactPairs) {
           const a = balls[pair[0]], b = balls[pair[1]];
           const dx = b.x - a.x, dy = b.y - a.y;
@@ -523,10 +522,6 @@
 
           const overlap = minimum - distance;
           const correction = Math.max(overlap - 0.01, 0) * 0.82 * 0.5;
-          if (correction > 0.05) {
-            if (a.sleeping) { a.sleeping = false; a.sleepTime = 0; }
-            if (b.sleeping) { b.sleeping = false; b.sleepTime = 0; }
-          }
           a.x -= nx * correction;
           a.y -= ny * correction;
           b.x += nx * correction;
@@ -544,6 +539,9 @@
           }
         }
       }
+
+      // Rebuild after positional correction so newly formed contacts are included.
+      buildContactPairs();
 
       // One normal + friction impulse per contact, preventing solver iteration
       // count from injecting or removing extra kinetic energy.
